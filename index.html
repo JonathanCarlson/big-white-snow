@@ -96,14 +96,14 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
 .bws-bar button:focus-visible{outline:3px solid #1d57b0;outline-offset:2px}
 @media print{.bws-bar{display:none}}
 </style>
-<div class="bws-bar"><button type="button" id="bws-share">Share link</button><button type="button" id="bws-lock">Lock</button></div>
+<div class="bws-bar"><button type="button" id="bws-share">Share</button><button type="button" id="bws-lock">Lock</button></div>
 <script>
 (() => {
   const STORE = ${JSON.stringify(STORE)};
   const share = document.getElementById('bws-share');
   share.addEventListener('click', async () => {
     const k = localStorage.getItem(STORE) || '';
-    const url = location.origin + location.pathname + '#k=' + k;
+    const url = location.origin + location.pathname + '?k=' + k;
     try {
       if (navigator.share) { await navigator.share({ title: 'Big White snow call', url }); return; }
       await navigator.clipboard.writeText(url); share.textContent = 'Link copied';
@@ -126,7 +126,9 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
     let data;
     try { data = JSON.parse(await decrypt(key, payload)); } catch { return false; }
     try { localStorage.setItem(STORE, key); } catch { /* private browsing */ }
-    if (location.hash.startsWith('#k=')) history.replaceState(null, '', location.pathname + location.search);
+    // Keep the key in the address (as ?k=, which survives the dashboard's #tab links) so a favourite opens directly.
+    const hash = location.hash.startsWith('#k=') ? '' : location.hash;
+    history.replaceState(null, '', location.pathname + '?k=' + key + hash);
     render(data.html);
     return true;
   }
@@ -136,7 +138,8 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
   }
 
   async function start() {
-    const fromLink = location.hash.startsWith('#k=') ? decodeURIComponent(location.hash.slice(3)) : '';
+    const fromQuery = new URLSearchParams(location.search).get('k') || '';
+    const fromLink = fromQuery || (location.hash.startsWith('#k=') ? decodeURIComponent(location.hash.slice(3)) : '');
     let saved = '';
     try { saved = localStorage.getItem(STORE) || ''; } catch { /* ignore */ }
     const candidate = fromLink || saved;
@@ -144,10 +147,10 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
     busy(true); say('Opening…');
     try {
       if (await openWith(candidate)) return;
-      // People sometimes paste the passphrase after #k=.
+      // People sometimes paste the passphrase after k=.
       if (fromLink) { const k = await keyFromPhrase(fromLink); if (k && await openWith(k)) return; }
       try { localStorage.removeItem(STORE); } catch { /* ignore */ }
-      if (fromLink) history.replaceState(null, '', location.pathname + location.search);
+      if (fromLink) history.replaceState(null, '', location.pathname);
       say('That link no longer works. Type the family passphrase.', true);
     } catch (e) {
       say('Could not load the forecast data. Check your connection and reload.', true);
@@ -169,6 +172,7 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
     busy(false); input.select();
   });
 
+  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#k=')) start(); });
   start();
 })();
 </script>
