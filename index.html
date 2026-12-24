@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Big White snow call</title>
+<style>
+:root{--ink:#121212;--paper:#fff;--rule:#d6d6d6;--muted:#5b5b5b;--green:#16703b;--blue:#1d57b0;
+--violet:#62378f;--red:#b70f2a;--ice:#dcebf3;--sheet:#f4f4f2;
+--cond:"Avenir Next Condensed","sans-serif-condensed","Roboto Condensed","Arial Narrow","Helvetica Neue Condensed","Liberation Sans Narrow",sans-serif;
+--ui:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--ui)}
+main{max-width:560px;margin:0 auto;padding:28px 18px 40px}
+.mast{border-top:10px solid var(--ink);padding-top:12px}
+.kicker,.cap,h1,button{font-family:var(--cond);font-stretch:condensed;text-transform:uppercase}
+.kicker{font-weight:700;font-size:.85rem;letter-spacing:.04em;color:var(--muted);margin:0}
+h1{font-size:2.6rem;line-height:.95;margin:4px 0 14px;font-weight:800}
+.legend{display:grid;grid-template-columns:repeat(5,1fr);border:2px solid var(--ink);margin-bottom:22px}
+.legend div{height:14px}
+.sheet{background:var(--sheet);border-top:6px solid var(--ink);padding:16px 16px 18px}
+.sheet p{margin:0 0 12px;color:var(--muted);font-size:.95rem;line-height:1.4}
+label{display:block;font-family:var(--cond);font-weight:800;text-transform:uppercase;font-size:.95rem;margin-bottom:6px}
+.row{display:flex;gap:0}
+input{flex:1;min-width:0;font:inherit;font-size:1.05rem;padding:11px 12px;border:2px solid var(--ink);border-right:0;background:var(--paper);color:var(--ink);border-radius:0}
+button{font-weight:800;font-size:1rem;padding:0 18px;border:2px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer;border-radius:0}
+input:focus-visible,button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button[disabled]{opacity:.6;cursor:progress}
+.msg{min-height:1.4em;margin:10px 0 0;font-size:.9rem}
+.msg.err{color:var(--red);font-weight:600}
+.foot{margin-top:22px;border-bottom:10px solid var(--ink);padding-bottom:12px;font-size:.8rem;color:var(--muted)}
+@media (max-width:420px){h1{font-size:2.1rem}}
+</style>
+</head>
+<body>
+<main>
+  <header class="mast">
+    <p class="kicker">Big White · family forecast tracker</p>
+    <h1>Snow call</h1>
+  </header>
+  <div class="legend" aria-hidden="true">
+    <div style="background:var(--ice)"></div><div style="background:var(--green)"></div>
+    <div style="background:var(--blue)"></div><div style="background:var(--violet)"></div>
+    <div style="background:var(--red)"></div>
+  </div>
+  <form class="sheet" id="unlock" autocomplete="off">
+    <p>This page is for family. Open it from the link you were sent, or type the family passphrase.</p>
+    <label for="phrase">Passphrase</label>
+    <div class="row">
+      <input id="phrase" name="phrase" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="five words" required>
+      <button id="go" type="submit">Open</button>
+    </div>
+    <p class="msg" id="msg" role="status" aria-live="polite"></p>
+  </form>
+  <p class="foot">What the forecasts said, against what the mountain reported. Updated twice a day.</p>
+</main>
+<script>
+(() => {
+  const STORE = 'big-white-snow-key';
+  const form = document.getElementById('unlock');
+  const input = document.getElementById('phrase');
+  const button = document.getElementById('go');
+  const msg = document.getElementById('msg');
+
+  // Must stay identical to normalize_pass() in site_publish.py.
+  function normalizePass(s) {
+    return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+  async function decrypt(secret, p) {
+    const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: bytes(p.salt), iterations: p.kdf.iterations, hash: 'SHA-256' },
+      km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(p.iv) }, key, bytes(p.ct));
+    return new TextDecoder().decode(pt);
+  }
+  async function getJSON(url) {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    return r.json();
+  }
+  function say(text, err) { msg.textContent = text; msg.className = err ? 'msg err' : 'msg'; }
+  function busy(on) { button.disabled = on; button.textContent = on ? 'Opening' : 'Open'; }
+
+  const BAR = `
+<style>
+.bws-bar{position:fixed;right:12px;bottom:12px;display:flex;border:2px solid #121212;background:#fff;z-index:9}
+.bws-bar button{font-family:"Avenir Next Condensed","sans-serif-condensed","Roboto Condensed","Arial Narrow",sans-serif;
+text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;border:0;background:#fff;color:#121212;cursor:pointer}
+.bws-bar button+button{border-left:2px solid #121212}
+.bws-bar button:focus-visible{outline:3px solid #1d57b0;outline-offset:2px}
+@media print{.bws-bar{display:none}}
+</style>
+<div class="bws-bar"><button type="button" id="bws-share">Share link</button><button type="button" id="bws-lock">Lock</button></div>
+<script>
+(() => {
+  const STORE = ${JSON.stringify(STORE)};
+  const share = document.getElementById('bws-share');
+  share.addEventListener('click', async () => {
+    const k = localStorage.getItem(STORE) || '';
+    const url = location.origin + location.pathname + '#k=' + k;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Big White snow call', url }); return; }
+      await navigator.clipboard.writeText(url); share.textContent = 'Link copied';
+    } catch (e) { if (e && e.name !== 'AbortError') share.textContent = 'Copy failed'; }
+  });
+  document.getElementById('bws-lock').addEventListener('click', () => {
+    localStorage.removeItem(STORE); location.replace(location.pathname);
+  });
+})();
+<\/script>`;
+
+  function render(html) {
+    const i = html.lastIndexOf('</body>');
+    const out = i >= 0 ? html.slice(0, i) + BAR + html.slice(i) : html + BAR;
+    document.open(); document.write(out); document.close();
+  }
+
+  async function openWith(key) {
+    const payload = await getJSON('data/snow.enc.json');
+    let data;
+    try { data = JSON.parse(await decrypt(key, payload)); } catch { return false; }
+    try { localStorage.setItem(STORE, key); } catch { /* private browsing */ }
+    if (location.hash.startsWith('#k=')) history.replaceState(null, '', location.pathname + location.search);
+    render(data.html);
+    return true;
+  }
+  async function keyFromPhrase(phrase) {
+    const blob = await getJSON('data/snow.unlock.json');
+    try { return await decrypt(normalizePass(phrase), blob); } catch { return null; }
+  }
+
+  async function start() {
+    const fromLink = location.hash.startsWith('#k=') ? decodeURIComponent(location.hash.slice(3)) : '';
+    let saved = '';
+    try { saved = localStorage.getItem(STORE) || ''; } catch { /* ignore */ }
+    const candidate = fromLink || saved;
+    if (!candidate) { input.focus(); return; }
+    busy(true); say('Opening…');
+    try {
+      if (await openWith(candidate)) return;
+      // People sometimes paste the passphrase after #k=.
+      if (fromLink) { const k = await keyFromPhrase(fromLink); if (k && await openWith(k)) return; }
+      try { localStorage.removeItem(STORE); } catch { /* ignore */ }
+      if (fromLink) history.replaceState(null, '', location.pathname + location.search);
+      say('That link no longer works. Type the family passphrase.', true);
+    } catch (e) {
+      say('Could not load the forecast data. Check your connection and reload.', true);
+    }
+    busy(false); input.focus();
+  }
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!crypto.subtle) { say('This browser cannot open encrypted pages. Try Safari or Chrome.', true); return; }
+    busy(true); say('Checking passphrase…');
+    try {
+      const key = await keyFromPhrase(input.value);
+      if (key && await openWith(key)) return;
+      say('That passphrase did not match. Check the spelling and try again.', true);
+    } catch (e) {
+      say('Could not load the forecast data. Check your connection and try again.', true);
+    }
+    busy(false); input.select();
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>
