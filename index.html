@@ -86,7 +86,7 @@ button[disabled]{opacity:.6;cursor:progress}
   function say(text, err) { msg.textContent = text; msg.className = err ? 'msg err' : 'msg'; }
   function busy(on) { button.disabled = on; button.textContent = on ? 'Opening' : 'Open'; }
 
-  const BAR = `
+  const bar = (key) => `
 <style>
 body{padding-bottom:64px}
 .bws-bar{position:fixed;right:12px;bottom:12px;display:flex;border:2px solid #121212;background:#fff;z-index:9}
@@ -100,12 +100,16 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
 <script>
 (() => {
   const STORE = ${JSON.stringify(STORE)};
+  const KEY = ${JSON.stringify(key)};
+  const here = new URLSearchParams(location.search).get('m') || '';
+  const link = (m) => location.pathname + '?k=' + KEY + (m && m !== 'bigwhite' ? '&m=' + m : '');
+  // Mountain switcher links carry the key, so they work even where the browser won't remember it.
+  document.querySelectorAll('a[data-mountain]').forEach((a) => { a.href = link(a.dataset.mountain); });
   const share = document.getElementById('bws-share');
   share.addEventListener('click', async () => {
-    const k = localStorage.getItem(STORE) || '';
-    const url = location.origin + location.pathname + '?k=' + k;
+    const url = location.origin + link(here);
     try {
-      if (navigator.share) { await navigator.share({ title: 'Big White snow call', url }); return; }
+      if (navigator.share) { await navigator.share({ title: 'Snow call', url }); return; }
       await navigator.clipboard.writeText(url); share.textContent = 'Link copied';
     } catch (e) { if (e && e.name !== 'AbortError') share.textContent = 'Copy failed'; }
   });
@@ -115,7 +119,8 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
 })();
 <\/script>`;
 
-  function render(html) {
+  function render(html, key) {
+    const BAR = bar(key);
     const i = html.lastIndexOf('</body>');
     const out = i >= 0 ? html.slice(0, i) + BAR + html.slice(i) : html + BAR;
     document.open(); document.write(out); document.close();
@@ -128,8 +133,11 @@ text-transform:uppercase;font-weight:800;font-size:.85rem;padding:8px 12px;borde
     try { localStorage.setItem(STORE, key); } catch { /* private browsing */ }
     // Keep the key in the address (as ?k=, which survives the dashboard's #tab links) so a favourite opens directly.
     const hash = location.hash.startsWith('#k=') ? '' : location.hash;
-    history.replaceState(null, '', location.pathname + '?k=' + key + hash);
-    render(data.html);
+    const wanted = new URLSearchParams(location.search).get('m') || '';
+    const pages = data.pages || {};
+    const mountain = pages[wanted] ? wanted : '';
+    history.replaceState(null, '', location.pathname + '?k=' + key + (mountain ? '&m=' + mountain : '') + hash);
+    render(mountain ? pages[mountain] : data.html, key);
     return true;
   }
   async function keyFromPhrase(phrase) {
